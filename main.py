@@ -13,6 +13,9 @@ import asyncio
 load_dotenv()
 token = os.getenv('DISCORD_TOKEN')
 
+if not token:
+    raise RuntimeError("DISCORD_TOKEN is not set. Add it to a .env file or environment variables.")
+
 handler = logging.FileHandler(filename='discord.log', encoding='utf-8', mode='w')
 intents = discord.Intents.default()
 intents.message_content = True
@@ -24,7 +27,7 @@ new_role = "Member"
 
 @bot.event
 async def on_ready():
-    print(f"We are ready to go in. {bot.user.name}")
+    print(f"Bot is ready as {bot.user}")
 
 #------Welcome & getting to know------#
 
@@ -54,7 +57,10 @@ async def on_guild_join(guild):
 #sending message to the user itself in dm
 @bot.event
 async def on_member_join(member):
-    await member.send(f"Welcome to the server, {member.name}")
+    try:
+        await member.send(f"Welcome to the server, {member.name}")
+    except discord.Forbidden:
+        pass
 
 #saying Hi to the member
 @bot.command()
@@ -69,7 +75,7 @@ async def assign(ctx):
         await ctx.author.add_roles(role)
         await ctx.send(f"{ctx.author.mention} has been assigned the role '{new_role}'!")
     else:
-        await ctx.send(f"There is no role available.")
+        await ctx.send("There is no role available.")
 
 #removing role
 @bot.command()
@@ -79,46 +85,37 @@ async def unassign(ctx):
         await ctx.author.remove_roles(role)
         await ctx.send(f"{ctx.author.mention} has been removed from the role '{new_role}'!")
     else:
-        await ctx.send(f"You do not have a role to remove.")
+        await ctx.send("You do not have a role to remove.")
 
 #getting to know the user info
 @bot.command()
-async def userinfo(ctx, member: discord.Member = None):
+async def userinfo(ctx, member: discord.Member | None = None):
     member = member or ctx.author
     embed = discord.Embed(
         title="User Information",
         color=discord.Color.blurple()
     )
     embed.set_thumbnail(url=member.display_avatar.url)
-    embed.add_field(
-        name="Username",
-        value=member.name,
-        inline=True
-    )
-    embed.add_field(
-        name="Display Name",
-        value=member.display_name,
-        inline=True
-    )
+    embed.add_field(name="Username", value=member.name, inline=True)
+    embed.add_field(name="Display Name", value=member.display_name, inline=True)
     embed.add_field(
         name="Account Created",
         value=discord.utils.format_dt(member.created_at, style="F"),
         inline=False
     )
-    embed.add_field(
-        name="Joined Server",
-        value=discord.utils.format_dt(member.joined_at, style="F"),
-        inline=False
+    joined_value = (
+        discord.utils.format_dt(member.joined_at, style="F")
+        if member.joined_at
+        else "Unknown"
     )
+    embed.add_field(name="Joined Server", value=joined_value, inline=False)
     roles = [role.mention for role in member.roles if role != ctx.guild.default_role]
     embed.add_field(
         name=f"Roles ({len(roles)})",
         value=", ".join(roles) if roles else "No roles",
         inline=False
     )
-    embed.set_footer(
-        text=f"Requested by {ctx.author.display_name}"
-    )
+    embed.set_footer(text=f"Requested by {ctx.author.display_name}")
     await ctx.send(embed=embed)
 
 #getting to know the server info
@@ -167,81 +164,39 @@ async def serverinfo(ctx):
 @bot.event
 async def on_message(message):
     if message.author == bot.user:
+        await bot.process_commands(message)
         return
 
-    bad_words = [
-    "shit",
-    "fuck",
-    "bitch",
-    "asshole",
-    "bastard",
-    "damn",
-    "hell",
-    "crap",
-    "dick",
-    "piss",
-    "bullshit",
-    "wtf",
-    "stfu",
-    "motherfucker",
-    "fucking",
-    "fucker",
-    "fucked",
-    "dumbass",
-    "jackass",
-    "smartass",
-    "dipshit",
-    "prick",
-    "jerk",
-    "moron",
-    "idiot",
-    "sonofabitch",
-    "dammit",
-    "goddamn",
-    "arse",
-    "arsehole",
-    "bollocks",
-    "bugger",
-    "bloody",
-    "wanker",
-    "twat",
-    "slut",
-    "whore",
-    "douchebag",
-    "douche",
-    "scumbag",
-    "shithead",
-    "shitface",
-    "asshat",
-    "asswipe",
-    "crappy",
-    "fucker",
-    "lee",
-    "mmsp",
-    "nlmt",
-    "kmkl",
-    "nigga",
-    "nigger",
-    "nigera"
-    "nihha"
-]
-    
-    for word in bad_words:
-             if word in message.content.lower():
-                 await message.delete()
-                 await message.channel.send(f"{message.author.mention} Please refrain from using inappropriate language.")
-                 break
+    bad_words = {
+        "shit", "fuck", "bitch", "asshole", "bastard", "damn", "hell",
+        "crap", "dick", "piss", "bullshit", "wtf", "stfu", "motherfucker",
+        "fucking", "fucker", "fucked", "dumbass", "jackass", "smartass",
+        "dipshit", "prick", "jerk", "moron", "idiot", "sonofabitch",
+        "dammit", "goddamn", "arse", "arsehole", "bollocks", "bugger",
+        "bloody", "wanker", "twat", "slut", "whore", "douchebag",
+        "douche", "scumbag", "shithead", "shitface", "asshat", "asswipe",
+        "crappy", "nigga", "nigger", "nigera", "nihha"
+    }
+
+    content = message.content.lower()
+    if any(word in content for word in bad_words):
+        try:
+            await message.delete()
+            await message.channel.send(
+                f"{message.author.mention} Please refrain from using inappropriate language.",
+                delete_after=5
+            )
+        except discord.Forbidden:
+            pass
+
     await bot.process_commands(message)
 
 #Lists of commands
 @bot.command()
 async def help(ctx):
-    embed = discord.Embed(
-            title =f"Here are the command lists!", color=discord.Color.blurple())
+    embed = discord.Embed(title="Here are the command lists!", color=discord.Color.blurple())
     embed.add_field(
-
         name="🎮 Games",
-
         value=(
             "`?guess` — play a guessing game\n"
             "`?ttt` — play tic tac toe"
@@ -249,55 +204,78 @@ async def help(ctx):
         inline=False
     )
     embed.add_field(
-        
-                name="🛠️ Utility",
-        
-                value=(
-                    "`?assign` - assign a role\n"
-                    "`?unassign` — remove role\n"
-                    "`?serverinfo` — server info\n"
-                    "`?userinfo1` — user info\n"
-                    "`?poll` — make a poll"  
-                ),
-                inline=False
-            )
+        name="🛠️ Utility",
+        value=(
+            "`?assign` — assign a role\n"
+            "`?unassign` — remove role\n"
+            "`?serverinfo` — server info\n"
+            "`?userinfo [member]` — user info\n"
+            "`?poll <question>` — make a poll"
+        ),
+        inline=False
+    )
     embed.add_field(
-        
-                name="🛡️ Moderations",
-        
-                value=(
-                    "`?timeout @user #time_in_min #reason` — assign a role\n"
-                    "`?ban @user #reason` — remove role\n"
-                    "`?kick @user #reason` — server info\n"
-                ),
-                inline=False
-            )
+        name="🛡️ Moderations",
+        value=(
+            "`?timeout @user <minutes> [reason]` — timeout a member\n"
+            "`?ban @user [reason]` — ban a member\n"
+            "`?kick @user [reason]` — kick a member\n"
+            "`?clear <amount>` — delete messages"
+        ),
+        inline=False
+    )
 
-    help_message = await ctx.send(embed=embed)
+    await ctx.send(embed=embed)
 
 #------Games------#
 
 #guess_game
 @bot.command()
 async def guess(ctx):
-     guess_number = random.randint(1, 100)
-     await ctx.send("Choose a number between 1 and 100 and type 505 for hint!")
-     for index in range(3):
+    guess_number = random.randint(1, 100)
+    await ctx.send("Choose a number between 1 and 100. Type `505` for a hint!")
+
+    for index in range(3):
         def check(message):
             return message.author == ctx.author and message.channel == ctx.channel
-        answer = await bot.wait_for("message", check=check)
-        guess = int(answer.content)
+
+        try:
+            answer = await bot.wait_for("message", check=check, timeout=60)
+        except asyncio.TimeoutError:
+            await ctx.send("⌛ Guessing timed out. The game has ended.")
+            return
+
+        try:
+            guess = int(answer.content.strip())
+        except ValueError:
+            await ctx.send("Please enter a whole number between 1 and 100, or `505` for a hint.")
+            continue
+
         if guess == 505:
-            await ctx.send(f"Hint: The number is between {max(1, guess_number - 10)} and {min(100, guess_number + 10)}")
-        elif guess == guess_number:
+            await ctx.send(
+                f"Hint: The number is between {max(1, guess_number - 10)} "
+                f"and {min(100, guess_number + 10)}"
+            )
+            continue
+
+        if guess < 1 or guess > 100:
+            await ctx.send("Please choose a number between 1 and 100.")
+            continue
+
+        if guess == guess_number:
             await ctx.send("Congratulations! You guessed the number!")
-        elif guess > guess_number:
+            return
+
+        remaining = 2 - index
+        if guess > guess_number:
             await ctx.send("Your guess is too high!")
-            await ctx.send(f"You have {2 - index} guess left.")
-        elif guess < guess_number:
+        else:
             await ctx.send("Your guess is too low!")
-            await ctx.send(f"You have {2 - index} guess left.")
-     await ctx.send(f"The number was {guess_number}. Better luck next time!")
+
+        if remaining:
+            await ctx.send(f"You have {remaining} guess(es) left.")
+
+    await ctx.send(f"The number was {guess_number}. Better luck next time!")
 
 #tic-tac-toe
 games = {}
@@ -618,8 +596,15 @@ async def poll(ctx, *, question):
 @bot.command()
 @commands.has_permissions(manage_messages=True)
 async def clear(ctx, amount: int):
-    await ctx.channel.purge(limit=amount + 1)
-    await ctx.send(f"{ctx.author.mention} Deleted {amount} messages.", delete_after=3)
+    if amount < 1:
+        await ctx.send("Amount must be at least 1.")
+        return
+    if amount > 100:
+        await ctx.send("Amount cannot be greater than 100.")
+        return
+
+    deleted = await ctx.channel.purge(limit=amount)
+    await ctx.send(f"{ctx.author.mention} deleted {len(deleted)} message(s).", delete_after=3)
 
 #time out
 @bot.command()
@@ -627,9 +612,15 @@ async def clear(ctx, amount: int):
 async def timeout(ctx, member: discord.Member, minutes: int, *, reason="No reason provided"):
     if member == ctx.author:
         return await ctx.reply("You can't timeout yourself.")
-    
+
     if member == ctx.guild.me:
         return await ctx.reply("I can't timeout myself.")
+
+    if minutes < 1 or minutes > 40320:
+        return await ctx.reply("Timeout duration must be between 1 minute and 28 days.")
+
+    if ctx.guild.me.top_role <= member.top_role:
+        return await ctx.reply("I cannot timeout this member due to role hierarchy.")
 
     try:
         await member.send(
@@ -638,7 +629,7 @@ async def timeout(ctx, member: discord.Member, minutes: int, *, reason="No reaso
             f"**Duration:** {minutes} minutes\n"
         )
     except discord.Forbidden:
-        pass 
+        pass
 
     duration = discord.utils.utcnow() + datetime.timedelta(minutes=minutes)
     await member.timeout(duration, reason=reason)
@@ -653,7 +644,7 @@ async def timeout(ctx, member: discord.Member, minutes: int, *, reason="No reaso
     embed.add_field(name="Reason", value=reason)
     embed.add_field(name="Moderator", value=ctx.author.mention)
 
-    await ctx.reply(embed=embed, delete_after = 10)
+    await ctx.reply(embed=embed, delete_after=10)
 
 #kicking
 @bot.command()
@@ -661,9 +652,12 @@ async def timeout(ctx, member: discord.Member, minutes: int, *, reason="No reaso
 async def kick(ctx, member: discord.Member, *, reason="No reason provided"):
     if member == ctx.author:
         return await ctx.reply("You can't kick yourself.")
-    
+
     if member == ctx.guild.me:
         return await ctx.reply("I can't kick myself.")
+
+    if ctx.guild.me.top_role <= member.top_role:
+        return await ctx.reply("I cannot kick this member due to role hierarchy.")
 
     try:
         await member.send(
@@ -671,7 +665,7 @@ async def kick(ctx, member: discord.Member, *, reason="No reason provided"):
             f"**Reason:** {reason}\n"
         )
     except discord.Forbidden:
-        pass 
+        pass
 
     await member.kick(reason=reason)
 
@@ -684,7 +678,7 @@ async def kick(ctx, member: discord.Member, *, reason="No reason provided"):
     embed.add_field(name="Reason", value=reason)
     embed.add_field(name="Moderator", value=ctx.author.mention)
 
-    await ctx.reply(embed=embed, delete_after = 10)
+    await ctx.reply(embed=embed, delete_after=10)
 
 #banning
 @bot.command()
@@ -692,9 +686,12 @@ async def kick(ctx, member: discord.Member, *, reason="No reason provided"):
 async def ban(ctx, member: discord.Member, *, reason="No reason provided"):
     if member == ctx.author:
         return await ctx.reply("You can't ban yourself.")
-    
+
     if member == ctx.guild.me:
         return await ctx.reply("I can't ban myself.")
+
+    if ctx.guild.me.top_role <= member.top_role:
+        return await ctx.reply("I cannot ban this member due to role hierarchy.")
 
     try:
         await member.send(
@@ -702,19 +699,34 @@ async def ban(ctx, member: discord.Member, *, reason="No reason provided"):
             f"**Reason:** {reason}\n"
         )
     except discord.Forbidden:
-        pass 
+        pass
 
     await member.ban(reason=reason)
 
     embed = discord.Embed(
         title="Member has been banned",
-        description=f"{member.mention} has been banned out.",
+        description=f"{member.mention} has been banned.",
         color=discord.Color.orange()
     )
 
     embed.add_field(name="Reason", value=reason)
     embed.add_field(name="Moderator", value=ctx.author.mention)
 
-    await ctx.reply(embed=embed, delete_after = 10)
+    await ctx.reply(embed=embed, delete_after=10)
 
-bot.run(token, log_handler=handler, log_level=logging.DEBUG)
+@bot.event
+async def on_command_error(ctx, error):
+    if isinstance(error, commands.MissingPermissions):
+        await ctx.reply("You don't have permission to use that command.")
+    elif isinstance(error, commands.MissingRequiredArgument):
+        await ctx.reply(f"Missing argument: `{error.param.name}`")
+    elif isinstance(error, commands.BadArgument):
+        await ctx.reply("Invalid argument. Please check the command usage.")
+    elif isinstance(error, commands.CommandNotFound):
+        await ctx.reply("Unknown command. Use `?help` to see available commands.")
+    elif isinstance(error, commands.DisabledCommand):
+        await ctx.reply("That command is disabled.")
+    elif not isinstance(error, commands.CommandInvokeError):
+        await ctx.reply("Something went wrong while running that command.")
+
+bot.run(token, log_handler=handler, log_level=logging.INFO)
